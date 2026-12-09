@@ -7,7 +7,6 @@ export type IndexFileInput = {
   packageName: string | null;
   primaryTypeName: string | null;
   fullName: string | null;
-  contentHash: string;
   lineCount: number;
   parseErrorCount: number;
 };
@@ -49,7 +48,6 @@ export type StoredSymbol = {
   signature: string;
   startLine: number;
   endLine: number;
-  parameterTypes?: string[];
 };
 
 export type StoredChunk = {
@@ -84,12 +82,12 @@ export class IndexDatabase {
     if (mode === "create") this.createSchema();
 
     this.insertFileStatement = this.database.prepare(`
-      INSERT INTO files(path, package_name, primary_type_name, full_name, content_hash, line_count, parse_error_count)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO files(path, package_name, primary_type_name, full_name, line_count, parse_error_count)
+      VALUES (?, ?, ?, ?, ?, ?)
     `);
     this.insertSymbolStatement = this.database.prepare(`
-      INSERT INTO symbols(file_id, kind, name, normalized_name, owner, signature, start_line, end_line, parameter_count, parameter_types)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO symbols(file_id, kind, name, normalized_name, owner, signature, start_line, end_line)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.insertChunkStatement = this.database.prepare(`
       INSERT INTO chunks(file_id, kind, owner, name, signature, start_line, end_line)
@@ -120,7 +118,6 @@ export class IndexDatabase {
       file.packageName,
       file.primaryTypeName,
       file.fullName,
-      file.contentHash,
       file.lineCount,
       file.parseErrorCount
     );
@@ -128,7 +125,6 @@ export class IndexDatabase {
   }
 
   public insertDeclaration(fileId: number, declaration: JavaDeclaration): number {
-    const parameterTypes = declaration.parameterTypes ? JSON.stringify(declaration.parameterTypes) : null;
     const result = this.insertSymbolStatement.run(
       fileId,
       declaration.kind,
@@ -137,9 +133,7 @@ export class IndexDatabase {
       declaration.owner,
       declaration.signature,
       declaration.startLine,
-      declaration.endLine,
-      declaration.parameterTypes?.length ?? null,
-      parameterTypes
+      declaration.endLine
     );
     return Number(result.lastInsertRowid);
   }
@@ -167,13 +161,6 @@ export class IndexDatabase {
 
   public setVectorRow(chunkId: number, vectorRow: number): void {
     this.updateVectorStatement.run(vectorRow, chunkId);
-  }
-
-  public setMetadata(key: string, value: unknown): void {
-    this.database.prepare(`
-      INSERT INTO metadata(key, value) VALUES (?, ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    `).run(key, JSON.stringify(value));
   }
 
   public findFile(fileOrClass: string): StoredFile | undefined {
@@ -377,18 +364,12 @@ export class IndexDatabase {
       PRAGMA synchronous = NORMAL;
       PRAGMA temp_store = MEMORY;
 
-      CREATE TABLE IF NOT EXISTS metadata (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      ) STRICT;
-
       CREATE TABLE IF NOT EXISTS files (
         id INTEGER PRIMARY KEY,
         path TEXT NOT NULL UNIQUE,
         package_name TEXT,
         primary_type_name TEXT,
         full_name TEXT,
-        content_hash TEXT NOT NULL,
         line_count INTEGER NOT NULL,
         parse_error_count INTEGER NOT NULL
       ) STRICT;
@@ -402,9 +383,7 @@ export class IndexDatabase {
         owner TEXT,
         signature TEXT NOT NULL,
         start_line INTEGER NOT NULL,
-        end_line INTEGER NOT NULL,
-        parameter_count INTEGER,
-        parameter_types TEXT
+        end_line INTEGER NOT NULL
       ) STRICT;
 
       CREATE INDEX IF NOT EXISTS symbols_name ON symbols(normalized_name, kind);
@@ -449,7 +428,6 @@ export class IndexDatabase {
   }
 
   private storedSymbol(row: Record<string, string | number | null>): StoredSymbol {
-    const rawParameterTypes = optionalString(row.parameter_types);
     return {
       id: Number(row.id),
       fileId: Number(row.file_id),
@@ -459,8 +437,7 @@ export class IndexDatabase {
       owner: optionalString(row.owner),
       signature: String(row.signature),
       startLine: Number(row.start_line),
-      endLine: Number(row.end_line),
-      parameterTypes: rawParameterTypes ? JSON.parse(rawParameterTypes) as string[] : undefined
+      endLine: Number(row.end_line)
     };
   }
 }

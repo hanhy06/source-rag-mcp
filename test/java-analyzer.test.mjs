@@ -30,7 +30,7 @@ public class Outer {
   assert.equal(analysis.declarations.some(declaration => declaration.name === "false" || declaration.name === "local"), false);
 });
 
-test("JavaAnalyzer preserves generic and vararg parameter boundaries", () => {
+test("JavaAnalyzer preserves generic and vararg method signatures", () => {
   const analysis = new JavaAnalyzer().analyze(`package demo;
 import java.util.List;
 import java.util.Map;
@@ -41,8 +41,8 @@ public record Example(int value) {
 
   const constructor = analysis.declarations.find(declaration => declaration.kind === "constructor");
   const method = analysis.declarations.find(declaration => declaration.kind === "method" && declaration.name === "apply");
-  assert.deepEqual(constructor?.parameterTypes, []);
-  assert.deepEqual(method?.parameterTypes, ["Map<String, List<T>>", "String..."]);
+  assert.equal(constructor?.name, "Example");
+  assert.equal(method?.signature, "public <T> void apply(Map<String, List<T>> values, String... names)");
   assert.equal(analysis.parseErrorCount, 0);
 });
 

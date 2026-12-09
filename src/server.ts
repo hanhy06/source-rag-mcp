@@ -195,19 +195,7 @@ export function createServer(): McpServer {
     }),
     outputSchema: sourceRangeSchema
   }, async ({ version, fileOrClass, startLine, endLine, contextLines }) => {
-    if (startLine !== undefined || endLine !== undefined) {
-      if (startLine === undefined || endLine === undefined) throw new Error("Provide both startLine and endLine, or omit both for the full file.");
-      return structured(await search.getSourceRange(version, fileOrClass, startLine, endLine, contextLines));
-    }
-    const source = await search.getSource(version, fileOrClass);
-    return structured({
-      version: source.version,
-      path: source.path,
-      owner: source.fullName,
-      startLine: 1,
-      endLine: source.text.split(/\r?\n/).length,
-      text: source.text
-    });
+    return structured(await search.getSource(version, fileOrClass, startLine, endLine, contextLines));
   });
 
   server.registerTool("list_parse_errors", {

@@ -31,10 +31,10 @@ class PlayerRenderer {
     await new IndexBuilder(catalog, undefined, { enabled: false }).indexSources("fixture", sourceDir, { sourceType: "custom" });
     const search = new SearchEngine(catalog);
 
-    const fields = await search.searchSymbol("fixture", "false", 10, { kinds: ["field"] });
+    const fields = await search.searchCode("fixture", "false", 10, "symbol", { kinds: ["field"] });
     assert.deepEqual(fields, []);
 
-    const methods = await search.searchSymbol("fixture", "damageAndBreak", 10, { kinds: ["method"] });
+    const methods = await search.searchCode("fixture", "damageAndBreak", 10, "symbol", { kinds: ["method"] });
     assert.equal(methods[0].owner, "demo.DurableItem");
 
     const lexical = await search.searchCode("fixture", "where item durability decreases until it breaks", 5, "auto");

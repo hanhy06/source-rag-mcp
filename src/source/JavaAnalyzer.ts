@@ -19,7 +19,6 @@ export type JavaDeclaration = {
   signature: string;
   startLine: number;
   endLine: number;
-  parameterTypes?: string[];
 };
 
 export type JavaAnalysis = {
@@ -98,10 +97,7 @@ export class JavaAnalyzer {
         if (name) {
           const kind = node.type === "method_declaration" ? "method" : "constructor";
           const signature = this.declarationHeader(node);
-          declarations.push({
-            ...this.declaration(kind, name, owner, signature, node),
-            parameterTypes: this.parameterTypes(node)
-          });
+          declarations.push(this.declaration(kind, name, owner, signature, node));
           chunks.push(...this.callableChunks(node, kind, owner, name, signature));
         }
       } else if (owner && node.type === "field_declaration") {
@@ -162,24 +158,6 @@ export class JavaAnalyzer {
     const body = node.childForFieldName("body");
     if (!body) return compact(node.text.replace(/;\s*$/, ""));
     return compact(node.text.slice(0, Math.max(0, node.text.length - body.text.length)));
-  }
-
-  private parameterTypes(node: Parser.SyntaxNode): string[] {
-    const parameters = node.childForFieldName("parameters");
-    if (!parameters) return [];
-
-    const types: string[] = [];
-    for (const parameter of parameters.namedChildren) {
-      if (!parameter.type.endsWith("parameter")) continue;
-      const type = parameter.childForFieldName("type")?.text ?? (parameter.type === "spread_parameter"
-        ? parameter.namedChildren.find(child => child.type !== "variable_declarator")?.text
-        : undefined);
-      if (!type) continue;
-
-      const suffix = parameter.type === "spread_parameter" ? "..." : parameter.namedChildren.some(child => child.type === "dimensions") ? "[]" : "";
-      types.push(compact(`${type}${suffix}`));
-    }
-    return types;
   }
 
   private callableChunks(

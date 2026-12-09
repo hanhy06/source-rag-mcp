@@ -8,8 +8,6 @@ import { IndexBuilder, type BuildIndexMetadata } from "./IndexBuilder.js";
 import { SourceCatalog, type CatalogIndex } from "./SourceCatalog.js";
 import { VersionDownloader, type MinecraftSide } from "./VersionDownloader.js";
 
-export type DecompileSummary = Omit<DecompileResult, "stdout" | "stderr">;
-
 export type AddModJarParameter = {
   jarPath: string;
   modId?: string;
@@ -21,7 +19,7 @@ export type AddModJarResult = {
   jarPath: string;
   cachedJarPath: string;
   indexLabel: string;
-  decompile: DecompileSummary;
+  decompile: DecompileResult;
   index: CatalogIndex;
 };
 
@@ -43,7 +41,7 @@ export class SourceIndexer {
   }
 
   public async decompileClasses(input: string, outputDir: string, version?: string) {
-    const decompile = await this.decompile(input, outputDir);
+    const decompile = await this.decompiler.decompile(input, outputDir);
     if (version === undefined) return decompile;
     const index = await this.indexSources(version, outputDir, { sourceType: "custom" });
     return { decompile, index };
@@ -53,7 +51,7 @@ export class SourceIndexer {
     const download = await this.downloader.downloadVersion(version, side);
     const sourceDir = path.join(this.dataDir, "work", randomUUID());
     try {
-      const decompile = await this.decompile(download.jarPath, sourceDir);
+      const decompile = await this.decompiler.decompile(download.jarPath, sourceDir);
       const index = await this.indexSources(indexAs ?? download.resolvedVersion, sourceDir, {
         sourceType: "minecraft", minecraftVersion: download.resolvedVersion, side
       });
@@ -86,10 +84,10 @@ export class SourceIndexer {
     }
 
     const sourceDir = path.join(this.dataDir, "work", randomUUID());
-    let decompile: DecompileSummary;
+    let decompile: DecompileResult;
     let index: CatalogIndex;
     try {
-      decompile = await this.decompile(cachedJarPath, sourceDir);
+      decompile = await this.decompiler.decompile(cachedJarPath, sourceDir);
       index = await this.indexBuilder.indexSources(indexLabel, sourceDir, {
         sourceType: "mod",
         modId: parameter.modId ?? this.safeLabelPart(path.basename(jarPath, ".jar")),
@@ -106,11 +104,6 @@ export class SourceIndexer {
       decompile,
       index
     };
-  }
-
-  private async decompile(input: string, outputDir: string): Promise<DecompileSummary> {
-    const result = await this.decompiler.decompile(input, outputDir);
-    return { input: result.input, outputDir: result.outputDir, decompilerJar: result.decompilerJar };
   }
 
   private createIndexLabel(jarPath: string, modId: string | undefined, version: string | undefined): string {

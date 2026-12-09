@@ -3,10 +3,10 @@ import path from "node:path";
 
 import { CodeEmbedding } from "./CodeEmbedding.js";
 import { unifiedDiff } from "./Diff.js";
-import { IndexDatabase, type StoredChunk, type StoredFile, type StoredSymbol } from "./IndexDatabase.js";
+import { IndexDatabase, type StoredChunk } from "./IndexDatabase.js";
 import { tokenizeForSearch } from "./SearchTokenizer.js";
 import { SourceCatalog, type CatalogIndex } from "./SourceCatalog.js";
-import type { MethodComparison, ParseErrorFile, SearchFilter, SearchHit, SearchMode, SourceFile, SourceRange, SourceSymbol, SourceType } from "./types.js";
+import type { MethodComparison, ParseErrorFile, SearchFilter, SearchHit, SearchMode, SourceRange, SourceType } from "./types.js";
 import { VectorSearch } from "./VectorSearch.js";
 
 const CHUNK_START_LINE = Symbol("chunkStartLine");
@@ -23,24 +23,19 @@ export class SearchEngine {
     this.vectorSearch = vectorSearch;
   }
 
-  public async searchSymbol(version: string | undefined, query: string, limit: number, filter: SearchFilter = {}): Promise<SourceSymbol[]> {
-    return this.symbolSearch(this.resolveIndexes(version, filter.sourceTypes), query, limit, filter);
-  }
-
-  private symbolSearch(indexes: CatalogIndex[], query: string, limit: number, filter: SearchFilter): SourceSymbol[] {
-    const hits: SourceSymbol[] = [];
+  private symbolSearch(indexes: CatalogIndex[], query: string, limit: number, filter: SearchFilter): SearchHit[] {
+    const hits: SearchHit[] = [];
     for (const index of indexes) {
       hits.push(...this.withDatabase(index, database => database.searchSymbols(query, limit, {
         kinds: filter.kinds,
         pathPrefix: filter.pathPrefix,
         owner: filter.owner
-      }).map(symbol => this.sourceSymbol(index, symbol))));
+      }).map(symbol => ({
+        version: index.label, path: symbol.path, line: symbol.startLine, endLine: symbol.startLine,
+        owner: symbol.owner, kind: symbol.kind, name: symbol.name, signature: symbol.signature, preview: symbol.signature
+      }))));
     }
     return hits.slice(0, limit);
-  }
-
-  public async searchText(version: string | undefined, query: string, limit: number, filter: SearchFilter = {}): Promise<SearchHit[]> {
-    return await this.textSearch(this.resolveIndexes(version, filter.sourceTypes), query, limit, filter);
   }
 
   private async textSearch(indexes: CatalogIndex[], query: string, limit: number, filter: SearchFilter): Promise<SearchHit[]> {
@@ -63,10 +58,6 @@ export class SearchEngine {
     return hits;
   }
 
-  public async ragSearch(version: string | undefined, query: string, limit: number, filter: SearchFilter = {}): Promise<SearchHit[]> {
-    return await this.hybridSearch(this.resolveIndexes(version, filter.sourceTypes), query, limit, filter);
-  }
-
   private async hybridSearch(indexes: CatalogIndex[], query: string, limit: number, filter: SearchFilter): Promise<SearchHit[]> {
     const candidateLimit = Math.min(100, Math.max(limit * 3, 20));
     const [lexical, semantic] = await Promise.all([
@@ -84,13 +75,13 @@ export class SearchEngine {
     filter: SearchFilter = {}
   ): Promise<SearchHit[]> {
     const indexes = this.resolveIndexes(version, filter.sourceTypes);
-    if (mode === "symbol") return this.symbolHits(this.symbolSearch(indexes, query, limit, filter));
+    if (mode === "symbol") return this.symbolSearch(indexes, query, limit, filter);
     if (mode === "text") return await this.textSearch(indexes, query, limit, filter);
     if (mode === "hybrid") return await this.hybridSearch(indexes, query, limit, filter);
 
     const candidateLimit = Math.min(100, Math.max(limit * 3, 20));
     const [symbols, lexical, semantic] = await Promise.all([
-      this.symbolHits(this.symbolSearch(indexes, query, candidateLimit, filter)),
+      this.symbolSearch(indexes, query, candidateLimit, filter),
       this.textSearch(indexes, query, candidateLimit, filter),
       this.semanticSearch(indexes, query, candidateLimit, filter)
     ]);
@@ -102,32 +93,27 @@ export class SearchEngine {
     await this.vectorSearch.close();
   }
 
-  public async getSource(version: string, fileOrClass: string): Promise<SourceFile> {
+  public async getSource(version: string, fileOrClass: string, startLine?: number, endLine?: number, contextLines = 3): Promise<SourceRange> {
+    if ((startLine === undefined) !== (endLine === undefined)) throw new Error("Provide both startLine and endLine, or omit both for the full file.");
+    if (startLine !== undefined && endLine! < startLine) throw new Error("endLine must be greater than or equal to startLine.");
     const index = this.requireIndex(version);
     const file = this.withDatabase(index, database => database.findFile(fileOrClass));
     if (!file) {
       const candidates = this.withDatabase(index, database => database.fileCandidates());
       throw new Error(this.notFoundMessage(`Source not found: ${fileOrClass}`, fileOrClass, candidates));
     }
-    return await this.readSource(index, file);
-  }
-
-  public async getSourceRange(version: string, fileOrClass: string, startLine: number, endLine: number, contextLines = 0): Promise<SourceRange> {
-    if (endLine < startLine) throw new Error("endLine must be greater than or equal to startLine.");
-    const file = await this.getSource(version, fileOrClass);
-    const lines = file.text.split(/\r?\n/);
-    if (startLine > lines.length) throw new Error(`startLine exceeds the file length of ${lines.length} lines.`);
-    const requestedStart = Math.max(1, startLine);
-    const requestedEnd = Math.max(requestedStart, endLine);
-    const actualStart = Math.max(1, requestedStart - contextLines);
-    const actualEnd = Math.min(lines.length, requestedEnd + contextLines);
+    const text = await this.readSnapshotText(index, file.path);
+    const lines = text.split(/\r?\n/);
+    if (startLine !== undefined && startLine > lines.length) throw new Error(`startLine exceeds the file length of ${lines.length} lines.`);
+    const actualStart = startLine === undefined ? 1 : Math.max(1, startLine - contextLines);
+    const actualEnd = endLine === undefined ? lines.length : Math.min(lines.length, endLine + contextLines);
     return {
       version,
       path: file.path,
       owner: file.fullName,
       startLine: actualStart,
       endLine: actualEnd,
-      text: lines.slice(actualStart - 1, actualEnd).join("\n")
+      text: startLine === undefined ? text : lines.slice(actualStart - 1, actualEnd).join("\n")
     };
   }
 
@@ -312,19 +298,6 @@ export class SearchEngine {
     throw new Error(this.notFoundMessage(`Index not found: ${version}`, version, this.catalog.listIndexes().map(candidate => candidate.label)));
   }
 
-  private async readSource(index: CatalogIndex, file: StoredFile): Promise<SourceFile> {
-    const absolutePath = this.snapshotPath(index, file.path);
-    return {
-      version: index.label,
-      path: file.path,
-      absolutePath,
-      packageName: file.packageName,
-      className: file.primaryTypeName,
-      fullName: file.fullName,
-      text: await readFile(absolutePath, "utf8")
-    };
-  }
-
   private async readSnapshotText(index: CatalogIndex, relativePath: string): Promise<string> {
     return await readFile(this.snapshotPath(index, relativePath), "utf8");
   }
@@ -334,32 +307,6 @@ export class SearchEngine {
     const sourceRoot = `${path.resolve(index.sourceDir)}${path.sep}`;
     if (!absolutePath.startsWith(sourceRoot)) throw new Error(`Indexed source path escapes its snapshot: ${relativePath}`);
     return absolutePath;
-  }
-
-  private sourceSymbol(index: CatalogIndex, symbol: StoredSymbol): SourceSymbol {
-    return {
-      version: index.label,
-      kind: symbol.kind,
-      name: symbol.name,
-      owner: symbol.owner,
-      path: symbol.path,
-      line: symbol.startLine,
-      signature: symbol.signature
-    };
-  }
-
-  private symbolHits(symbols: SourceSymbol[]): SearchHit[] {
-    return symbols.map(symbol => ({
-      version: symbol.version,
-      path: symbol.path,
-      line: symbol.line,
-      endLine: symbol.line,
-      owner: symbol.owner,
-      kind: symbol.kind,
-      name: symbol.name,
-      signature: symbol.signature,
-      preview: symbol.signature
-    }));
   }
 
   private reciprocalRankFusion(resultSets: SearchHit[][], weights: number[], limit: number): SearchHit[] {

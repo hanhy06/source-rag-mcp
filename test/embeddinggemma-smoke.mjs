@@ -30,15 +30,13 @@ try {
   const indexStarted = performance.now();
   const index = await new IndexBuilder(catalog, undefined, embedding).indexSources("gemma-smoke", sourceDir, { sourceType: "custom" });
   assert.equal(index.embeddingDimensions, 256);
-  const dense = await search.semanticSearch("gemma-smoke", "decrease item durability and break it when it reaches zero", 3, {});
-  assert.ok(dense.some(hit => hit.name === "damageAndBreak"), JSON.stringify(dense));
-  const hybrid = await search.ragSearch("gemma-smoke", "decrease item durability and break it when it reaches zero", 3);
+  const hybrid = await search.searchCode("gemma-smoke", "decrease item durability and break it when it reaches zero", 3, "hybrid");
   assert.ok(hybrid.some(hit => hit.name === "damageAndBreak"));
   const modelDir = path.join(dataDir, "models", embedding.modelName);
   const onnxFiles = await readdir(path.join(modelDir, "onnx"));
   assert.ok(onnxFiles.every(file => !/vision|audio/.test(file)), JSON.stringify(onnxFiles));
   const sizes = await Promise.all(onnxFiles.map(async file => ({ file, bytes: (await stat(path.join(modelDir, "onnx", file))).size })));
-  console.log(JSON.stringify({ device: embedding.deviceName, scores, inferenceMs, indexAndSearchMs: Math.round(performance.now() - indexStarted), chunks: index.chunkCount, dimensions: index.embeddingDimensions, dense: dense.map(hit => ({ name: hit.name, score: hit.score })), onnxFiles: sizes, memory: process.memoryUsage() }, null, 2));
+  console.log(JSON.stringify({ device: embedding.deviceName, scores, inferenceMs, indexAndSearchMs: Math.round(performance.now() - indexStarted), chunks: index.chunkCount, dimensions: index.embeddingDimensions, hits: hybrid.map(hit => ({ name: hit.name, score: hit.score })), onnxFiles: sizes, memory: process.memoryUsage() }, null, 2));
 } finally {
   await search.close();
   await embedding.close();

@@ -119,7 +119,7 @@ export class CodeEmbedding {
     if (this.cudaFailure) throw this.cudaFailure;
     if (!this.python) throw new Error("SOURCE_RAG_PYTHON must point to a Python environment with CUDA PyTorch and sentence-transformers when using cuda.");
     if (!this.cudaProcess) {
-      const script = fileURLToPath(new URL("../../src/source/cuda_embedding_worker.py", import.meta.url));
+      const script = fileURLToPath(new URL("./cuda_embedding_worker.py", import.meta.url));
       const child = spawn(this.python, ["-u", script, "--model", this.model, "--cache-dir", this.cacheDir, "--max-tokens", String(this.maxTokens)], {
         stdio: ["pipe", "pipe", "inherit"],
         windowsHide: true,

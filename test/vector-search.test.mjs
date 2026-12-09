@@ -46,15 +46,15 @@ test("IndexBuilder and SearchEngine use stored dense vectors", async () => {
     assert.equal(index.embeddingModel, "fixture-embedding");
     assert.equal(index.embeddingDimensions, 3);
 
-    const hits = await search.ragSearch("fixture", "wear the tool out", 3);
+    const hits = await search.searchCode("fixture", "wear the tool out", 3, "hybrid");
     assert.equal(hits[0].name, "damageAndBreak");
 
     embedding.modelName = "other-model";
     embedding.embedQuery = async () => { throw new Error("must reject before inference"); };
-    await assert.rejects(search.ragSearch("fixture", "query", 3), /rebuild it with other-model/);
+    await assert.rejects(search.searchCode("fixture", "query", 3, "hybrid"), /rebuild it with other-model/);
     embedding.modelName = "fixture-embedding";
     embedding.dimensions = 256;
-    await assert.rejects(search.ragSearch("fixture", "query", 3), /rebuild it with 256/);
+    await assert.rejects(search.searchCode("fixture", "query", 3, "hybrid"), /rebuild it with 256/);
   } finally {
     await search.close();
     catalog.close();

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -72,7 +71,6 @@ export class IndexBuilder {
             packageName: analysis.packageName,
             primaryTypeName: analysis.primaryTypeName,
             fullName: analysis.fullName,
-            contentHash: createHash("sha256").update(source).digest("hex"),
             lineCount: source.split(/\r?\n/).length,
             parseErrorCount: analysis.parseErrorCount
           },
@@ -88,11 +86,6 @@ export class IndexBuilder {
       const summary = database.summary();
       const vectorInfo = vectorWriter ? await vectorWriter.finalize() : undefined;
       vectorWriter = undefined;
-      database.setMetadata("formatVersion", 3);
-      database.setMetadata("label", label);
-      database.setMetadata("source", metadata);
-      database.setMetadata("summary", summary);
-      if (vectorInfo) database.setMetadata("embedding", { model: this.embedding.modelName, ...vectorInfo });
       database.integrityCheck();
       database.optimize();
       database.close();

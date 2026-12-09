@@ -4,32 +4,14 @@ export type SearchFilter = {
   sourceTypes?: SourceType[];
   pathPrefix?: string;
   owner?: string;
-  kinds?: SourceSymbol["kind"][];
+  kinds?: SourceSymbolKind[];
   excludeDeclaration?: boolean;
   contextLines?: number;
 };
 
 export type SearchMode = "auto" | "symbol" | "text" | "hybrid";
 
-export type SourceFile = {
-  version: string;
-  path: string;
-  absolutePath: string;
-  packageName: string | null;
-  className: string | null;
-  fullName: string | null;
-  text: string;
-};
-
-export type SourceSymbol = {
-  version: string;
-  kind: "class" | "interface" | "enum" | "record" | "annotation" | "method" | "constructor" | "field" | "enum_constant";
-  name: string;
-  owner: string | null;
-  path: string;
-  line: number;
-  signature: string;
-};
+export type SourceSymbolKind = "class" | "interface" | "enum" | "record" | "annotation" | "method" | "constructor" | "field" | "enum_constant";
 
 export type SearchHit = {
   version: string;
@@ -37,7 +19,7 @@ export type SearchHit = {
   line?: number;
   endLine?: number;
   owner?: string | null;
-  kind?: SourceSymbol["kind"] | SourceChunkKind;
+  kind?: SourceSymbolKind | SourceChunkKind;
   name?: string;
   signature?: string;
   score?: number;

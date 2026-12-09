@@ -10,18 +10,16 @@
   },
   "files": [
     "dist",
-    "src",
     "README.md",
     "LICENSE",
     "NOTICE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "dev": "tsc -p tsconfig.json && node dist/index.js",
-    "test": "tsc -p tsconfig.json && node --test test/*.test.mjs",
-    "test:embedding": "tsc -p tsconfig.json && node test/embeddinggemma-smoke.mjs",
-    "prepack": "pnpm run typecheck && pnpm run build",
-    "prepublishOnly": "pnpm run typecheck && pnpm run build",
+    "build": "node scripts/build.mjs",
+    "dev": "pnpm run build && node dist/index.js",
+    "test": "pnpm run build && node --test test/*.test.mjs",
+    "test:embedding": "pnpm run build && node test/embeddinggemma-smoke.mjs",
+    "prepack": "pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "keywords": [

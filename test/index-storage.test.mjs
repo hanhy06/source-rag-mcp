@@ -27,7 +27,6 @@ test("v3 storage keeps labels out of paths and activates an immutable generation
         packageName: "demo",
         primaryTypeName: "Example",
         fullName: "demo.Example",
-        contentHash: "abc",
         lineCount: 5,
         parseErrorCount: 0
       });
@@ -37,8 +36,7 @@ test("v3 storage keeps labels out of paths and activates an immutable generation
         owner: "demo.Example",
         signature: "void runExample()",
         startLine: 2,
-        endLine: 4,
-        parameterTypes: []
+        endLine: 4
       });
       database.insertChunk({
         fileId,

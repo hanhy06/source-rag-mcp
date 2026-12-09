@@ -113,7 +113,7 @@ test("MCP exposes eleven tools with typed results, unified reads, and signature 
     await writeFile(jarPath, "fixture jar");
     t.mock.method(Decompiler.prototype, "decompile", async (input, outputDir) => {
       await cp(path.resolve("test/fixtures"), outputDir, { recursive: true });
-      return { input, outputDir, decompilerJar: "fixture-vineflower.jar", stdout: "full decompiler log", stderr: "full diagnostics" };
+      return { input, outputDir, decompilerJar: "fixture-vineflower.jar" };
     });
     t.mock.method(VersionDownloader.prototype, "downloadVersion", async (version, side) => ({
       requestedVersion: version, resolvedVersion: "fixture-minecraft", side, jarPath, versionJsonPath: path.join(dataDir, "version.json")
