@@ -4,6 +4,8 @@ Minecraft decompiled source MCP server for local source search, symbol lookup, r
 
 Node.js 24 or newer is required.
 
+The stdio server uses MCP revision `2026-07-28`; clients must support that revision.
+
 ## Copyright Boundary
 
 This project does **not** ship Minecraft source code, bytecode, assets, jars, mod jars, or decompiled output.
@@ -117,8 +119,7 @@ If you have a jar, `.class` file, or class directory, use `decompile_classes` fi
 {
   "input": "./sources/26.2",
   "outputDir": "./.source-rag/sources/26.2",
-  "version": "26.2",
-  "indexAfter": true
+  "version": "26.2"
 }
 ```
 
@@ -177,26 +178,24 @@ Set `SOURCE_RAG_EMBEDDINGS=disabled` to build and search an FTS-only index. Over
 * `add_mod_jar`: decompile and index a local mod jar without downloading anything
 * `index_sources`: index a local decompiled Java source tree
 * `decompile_classes`: decompile class or jar input with Vineflower and optionally index it
-* `search_symbol`: search classes, methods, and fields
-* `search_text`: search raw source lines
-* `rag_search`: search semantic chunks with BM25 and local code embeddings
-* `search_code`: automatically fuse symbol, text, BM25, and code-embedding results
-* `get_source`: read a source file by path or class name
-* `get_source_range`: read an inclusive line range with optional context
+* `search_code`: search with `auto` (default), `symbol`, `text`, or `hybrid` mode
+* `get_source`: read a full file by path or class name, or supply both `startLine` and `endLine` for an inclusive range with optional `contextLines`
 * `get_method_source`: read a method body from a class, including inner class owners and overloaded methods
 * `compare_method_source`: compare a method across two indexes and return a unified diff
 * `find_references`: find exact word references with source, path, owner, and declaration filters
 
-All tools return MCP `structuredContent` with a stable `{ "result": ... }` envelope as well as a JSON text representation.
+All eleven tools declare output schemas and return data in MCP `structuredContent`. `list_versions` returns `{ "indexes": [...] }`, `search_code` and `find_references` return `{ "hits": [...] }`, and `list_parse_errors` returns `{ "files": [...] }`. Other tools return their result object directly. Successful responses have `content: []` to avoid duplicating structured data as JSON text; errors contain text with actionable feedback.
 
-`get_method_source` accepts these optional overload filters:
+`get_source` returns `{ version, path, owner, startLine, endLine, text }` for both full-file and range reads. Line ranges are one-based; provide both bounds, with `endLine >= startLine`. Ranges include three context lines by default; set `contextLines` to `0` for exact bounds. An end beyond EOF is capped to the file length; a start beyond EOF is an error.
+
+`get_method_source` and `compare_method_source` accept an optional `signature` substring to choose an overload. When multiple methods match, the tool returns candidate signatures rather than choosing the first one. Use a candidate signature, or a substring that selects just that method:
 
 ```json
 {
-  "version": "26.2",
-  "owner": "net.minecraft.world.item.ItemStack",
-  "method": "ItemStack",
-  "parameterTypes": ["Holder<Item>", "int"]
+  "version": "custom:test",
+  "owner": "demo.Overloaded",
+  "method": "run",
+  "signature": "run(String reason)"
 }
 ```
 

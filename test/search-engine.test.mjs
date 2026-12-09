@@ -13,6 +13,7 @@ test("SearchEngine queries v3 symbols, lexical chunks, methods, and references",
   const sourceDir = path.join(root, "sources");
   await cp(path.resolve("test/fixtures"), sourceDir, { recursive: true });
   await writeFile(path.join(sourceDir, "demo", "OtherItem.java"), "package demo; class OtherItem { void damageAndBreak(String reason) {} }");
+  await writeFile(path.join(sourceDir, "demo", "Overloaded.java"), "package demo; class Overloaded { void run(int amount) {} void run(String reason) {} }");
   await writeFile(path.join(sourceDir, "demo", "Noise.java"), "package demo; class Noise { String text = \"player held item rendered model player held item rendered model\"; }");
   await writeFile(path.join(sourceDir, "demo", "PlayerHeldItemRenderer.java"), "package demo; class PlayerHeldItemRenderer {}");
   await writeFile(path.join(sourceDir, "demo", "ArmorLayer.java"), "package demo; class ArmorLayer {}");
@@ -49,10 +50,10 @@ class PlayerRenderer {
     const naturalRelationship = await search.searchCode("fixture", "Where does the player renderer register armor and held item layers?", 5, "auto");
     assert.ok(naturalRelationship.some(hit => hit.kind === "constructor" && hit.owner === "demo.PlayerRenderer"));
 
-    const method = await search.getMethodSource("fixture", "demo.DurableItem", "damageAndBreak", { parameterTypes: ["int"] });
+    const method = await search.getMethodSource("fixture", "demo.DurableItem", "damageAndBreak", "damageAndBreak(int amount)");
     assert.match(method.preview, /this\.durability -= amount/);
 
-    const simpleOwnerMethod = await search.getMethodSource("fixture", "DurableItem", "damageAndBreak", { parameterTypes: ["int"] });
+    const simpleOwnerMethod = await search.getMethodSource("fixture", "DurableItem", "damageAndBreak", "damageAndBreak(int amount)");
     assert.equal(simpleOwnerMethod.owner, "demo.DurableItem");
 
     await assert.rejects(
@@ -61,13 +62,23 @@ class PlayerRenderer {
     );
 
     await assert.rejects(
-      search.getMethodSource("fixture", "DurableItem", "damageAndBreak", { parameterCount: 99 }),
+      search.getMethodSource("fixture", "DurableItem", "damageAndBreak", "MissingParameter"),
       error => {
         assert.match(error.message, /Did you mean: demo\.DurableItem#.*damageAndBreak/);
         assert.doesNotMatch(error.message, /OtherItem/);
         return true;
       }
     );
+
+    await assert.rejects(search.getMethodSource("fixture", "demo.Overloaded", "run"), error => {
+      assert.match(error.message, /Ambiguous method/);
+      assert.match(error.message, /run\(int amount\)/);
+      assert.match(error.message, /run\(String reason\)/);
+      return true;
+    });
+    await assert.rejects(search.getMethodSource("fixture", "demo.Overloaded", "run", "run("), /Ambiguous method/);
+    const selected = await search.getMethodSource("fixture", "demo.Overloaded", "run", "run(String reason)");
+    assert.match(selected.signature, /String reason/);
 
     const references = await search.findReferences("fixture", "breakItem", 10, { excludeDeclaration: true });
     assert.equal(references.length, 1);

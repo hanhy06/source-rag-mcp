@@ -6,8 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { SearchEngine } from "../dist/source/SearchEngine.js";
 import { SourceCatalog } from "../dist/source/SourceCatalog.js";
@@ -24,29 +24,31 @@ test("CLI publishes indexes to a running stdio MCP server and preserves them on 
   const transport = new StdioClientTransport({
     command: process.execPath, args: [path.resolve("dist/index.js")], env, stderr: "pipe"
   });
-  const client = new Client({ name: "cli-integration-test", version: "1.0.0" });
+  const client = new Client({ name: "cli-integration-test", version: "1.0.0" }, {
+    versionNegotiation: { mode: { pin: "2026-07-28" } }
+  });
   const call = async (name, args = {}) => {
     const response = await client.callTool({ name, arguments: args });
     assert.notEqual(response.isError, true, JSON.stringify(response));
-    return response.structuredContent.result;
+    return response.structuredContent;
   };
   try {
     await client.connect(transport);
-    assert.deepEqual(await call("list_versions"), []);
+    assert.deepEqual(await call("list_versions"), { indexes: [] });
 
     const first = await cli(["index-sources", "--version", "fixture", "--source-dir", path.resolve("test/fixtures"), "--json"]);
     const original = JSON.parse(first.stdout);
     assert.equal(original.label, "fixture");
     assert.ok(original.fileCount > 0);
     assert.match(first.stderr, /indexed/);
-    assert.equal((await call("list_versions"))[0].generationId, original.generationId);
+    assert.equal((await call("list_versions")).indexes[0].generationId, original.generationId);
     assert.match((await call("get_source", { version: "fixture", fileOrClass: "demo.DurableItem" })).text, /this\.durability -= amount/);
 
     const next = await cli(["index-sources", "--version", "fixture", "--source-dir", path.resolve("test/fixtures-v2"), "--json"]);
     const replacement = JSON.parse(next.stdout);
     assert.notEqual(replacement.generationId, original.generationId);
     assert.match((await call("get_source", { version: "fixture", fileOrClass: "demo.DurableItem" })).text, /Math\.max/);
-    const hits = await call("search_code", { version: "fixture", query: "damageAndBreak" });
+    const { hits } = await call("search_code", { version: "fixture", query: "damageAndBreak" });
     assert.ok(hits.some(hit => hit.name === "damageAndBreak"));
 
     await assert.rejects(cli(["index-sources", "--version", "fixture", "--source-dir", path.join(root, "missing")]), error => {
@@ -55,7 +57,7 @@ test("CLI publishes indexes to a running stdio MCP server and preserves them on 
       assert.match(error.stderr, /ENOENT/);
       return true;
     });
-    assert.equal((await call("list_versions"))[0].generationId, replacement.generationId);
+    assert.equal((await call("list_versions")).indexes[0].generationId, replacement.generationId);
     assert.match((await call("get_source", { version: "fixture", fileOrClass: "demo.DurableItem" })).text, /Math\.max/);
 
     const explicitDir = path.join(root, "explicit-data");

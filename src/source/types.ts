@@ -66,13 +66,6 @@ export type SourceRange = {
   text: string;
 };
 
-export type MethodLookup = {
-  signature?: string;
-  parameterTypes?: string[];
-  parameterCount?: number;
-  overloadIndex?: number;
-};
-
 export type ParseErrorFile = {
   version: string;
   path: string;

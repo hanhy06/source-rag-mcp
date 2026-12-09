@@ -6,7 +6,7 @@ import { unifiedDiff } from "./Diff.js";
 import { IndexDatabase, type StoredChunk, type StoredFile, type StoredSymbol } from "./IndexDatabase.js";
 import { tokenizeForSearch } from "./SearchTokenizer.js";
 import { SourceCatalog, type CatalogIndex } from "./SourceCatalog.js";
-import type { MethodComparison, MethodLookup, ParseErrorFile, SearchFilter, SearchHit, SearchMode, SourceFile, SourceRange, SourceSymbol, SourceType } from "./types.js";
+import type { MethodComparison, ParseErrorFile, SearchFilter, SearchHit, SearchMode, SourceFile, SourceRange, SourceSymbol, SourceType } from "./types.js";
 import { VectorSearch } from "./VectorSearch.js";
 
 const CHUNK_START_LINE = Symbol("chunkStartLine");
@@ -113,8 +113,10 @@ export class SearchEngine {
   }
 
   public async getSourceRange(version: string, fileOrClass: string, startLine: number, endLine: number, contextLines = 0): Promise<SourceRange> {
+    if (endLine < startLine) throw new Error("endLine must be greater than or equal to startLine.");
     const file = await this.getSource(version, fileOrClass);
     const lines = file.text.split(/\r?\n/);
+    if (startLine > lines.length) throw new Error(`startLine exceeds the file length of ${lines.length} lines.`);
     const requestedStart = Math.max(1, startLine);
     const requestedEnd = Math.max(requestedStart, endLine);
     const actualStart = Math.max(1, requestedStart - contextLines);
@@ -135,7 +137,7 @@ export class SearchEngine {
       .map(file => ({ version: index.label, ...file })));
   }
 
-  public async getMethodSource(version: string, owner: string, method: string, lookup: MethodLookup = {}): Promise<SearchHit> {
+  public async getMethodSource(version: string, owner: string, method: string, signature?: string): Promise<SearchHit> {
     const index = this.requireIndex(version);
     const ownerMethods = this.withDatabase(index, database => database.findMethods(owner, method));
     const matchingOwners = [...new Set(ownerMethods.map(symbol => symbol.owner).filter(candidate => candidate !== null))];
@@ -143,8 +145,11 @@ export class SearchEngine {
       throw new Error(`Ambiguous class owner: ${owner}. Candidates: ${matchingOwners.join(", ")}`);
     }
 
-    const methods = ownerMethods.filter(symbol => this.matchesMethodLookup(symbol, lookup));
-    const hit = methods[lookup.overloadIndex ?? 0];
+    const methods = ownerMethods.filter(symbol => !signature || symbol.signature.includes(signature));
+    if (methods.length > 1) {
+      throw new Error(`Ambiguous method: ${owner}#${method}. Specify signature to select a candidate: ${methods.map(symbol => symbol.signature).join("; ")}`);
+    }
+    const [hit] = methods;
     if (!hit) {
       const candidates = ownerMethods.length > 0
         ? ownerMethods.map(symbol => `${symbol.owner ?? symbol.path}#${symbol.signature}`)
@@ -167,10 +172,10 @@ export class SearchEngine {
     };
   }
 
-  public async compareMethodSource(fromVersion: string, toVersion: string, owner: string, method: string, lookup: MethodLookup = {}): Promise<MethodComparison> {
+  public async compareMethodSource(fromVersion: string, toVersion: string, owner: string, method: string, signature?: string): Promise<MethodComparison> {
     const [from, to] = await Promise.all([
-      this.getMethodSource(fromVersion, owner, method, lookup),
-      this.getMethodSource(toVersion, owner, method, lookup)
+      this.getMethodSource(fromVersion, owner, method, signature),
+      this.getMethodSource(toVersion, owner, method, signature)
     ]);
     return {
       owner,
@@ -423,20 +428,6 @@ export class SearchEngine {
     }));
     return ranked.sort((left, right) => (right.hit.score ?? 0) - (left.hit.score ?? 0) || left.originalRank - right.originalRank)
       .slice(0, limit).map(entry => entry.hit);
-  }
-
-  private matchesMethodLookup(symbol: StoredSymbol, lookup: MethodLookup): boolean {
-    if (lookup.signature && !symbol.signature.includes(lookup.signature)) return false;
-    const parameters = symbol.parameterTypes ?? [];
-    if (lookup.parameterCount !== undefined && parameters.length !== lookup.parameterCount) return false;
-    if (!lookup.parameterTypes) return true;
-    return parameters.length === lookup.parameterTypes.length && parameters.every((actual, index) => this.typeMatches(actual, lookup.parameterTypes?.[index] ?? ""));
-  }
-
-  private typeMatches(actual: string, expected: string): boolean {
-    const left = actual.replace(/\s+/g, "").replaceAll("$", ".").toLowerCase();
-    const right = expected.replace(/\s+/g, "").replaceAll("$", ".").toLowerCase();
-    return left === right || left.endsWith(`.${right}`) || right.endsWith(`.${left}`);
   }
 
   private ftsQuery(query: string): string {
