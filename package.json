@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
+    "source-rag": "./dist/cli.js",
     "source-rag-mcp": "./dist/index.js"
   },
   "files": [

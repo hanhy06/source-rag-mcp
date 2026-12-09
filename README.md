@@ -41,6 +41,33 @@ node ./dist/index.js
 The server writes index data to `./.source-rag` by default.
 You can override this location with the `SOURCE_RAG_DATA` environment variable.
 
+## Command-line indexing
+
+Run indexing directly from a terminal without an AI conversation or an MCP tool call:
+
+```powershell
+node ./dist/cli.js add-minecraft-version --version latest_release --side client
+node ./dist/cli.js add-mod-jar --jar-path "C:\dev\mods\example.jar"
+node ./dist/cli.js index-sources --version custom:test --source-dir "C:\dev\sources"
+node ./dist/cli.js decompile-classes --input "C:\dev\example.jar" --output-dir "C:\dev\decompiled"
+node ./dist/cli.js list-versions
+```
+
+After installing the package, use `source-rag` in place of `node ./dist/cli.js`. `source-rag-mcp` continues to start the stdio MCP server. Both entry points share the same indexing implementation; the MCP indexing tools remain available.
+
+Add `--version <label>` to `decompile-classes` to index its output. Use `--help` to see each command's options, including source metadata. Success results omit full decompiler logs.
+
+Pass `--data-dir <folder>` after the command to override `SOURCE_RAG_DATA`; otherwise the default is `.source-rag` relative to the current working directory. Point the CLI and MCP server at the same absolute data folder to share indexes across working directories:
+
+```powershell
+$env:SOURCE_RAG_DATA = "C:\dev\minecraft\source-rag-mcp\.source-rag"
+node ./dist/cli.js list-versions --json
+```
+
+The CLI writes a short completion summary to stdout, or a JSON result with `--json`. Progress and errors go to stderr. Exit code `0` means success and `1` means failure.
+
+A running MCP server sees a newly activated index on its next request without restarting. Searches already in progress keep using their original generation. Builds run against a separate snapshot, so a failed build leaves the active index intact. Retired generations receive a 24-hour cleanup grace period.
+
 ### Windows accelerated embeddings
 
 The bundled Node runtime supports DirectML without an additional Python environment. This is the recommended Windows setup:

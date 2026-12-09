@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, rename, rm, stat, utimes } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -121,6 +121,12 @@ export class SourceCatalog {
     const targetDir = this.generationDir(build.generationId);
     await mkdir(path.dirname(targetDir), { recursive: true });
     await rename(build.stagingDir, targetDir);
+
+    // Give searches using the retiring generation the full cleanup grace period.
+    if (previous) {
+      const retiredAt = new Date();
+      await utimes(this.generationDir(previous.generationId), retiredAt, retiredAt);
+    }
 
     this.database.exec("BEGIN IMMEDIATE");
     try {

@@ -1,16 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 
 import { CodeEmbedding } from "./source/CodeEmbedding.js";
-import { Decompiler } from "./source/Decompiler.js";
-import { IndexBuilder } from "./source/IndexBuilder.js";
-import { ModJarIndexer } from "./source/ModJarIndexer.js";
+import { SourceIndexer } from "./source/SourceIndexer.js";
 import { SearchEngine } from "./source/SearchEngine.js";
 import { SourceCatalog } from "./source/SourceCatalog.js";
-import { VersionDownloader } from "./source/VersionDownloader.js";
 
 const optionalVersionSchema = z.string().optional().describe("Index label. It may be omitted only when exactly one matching index exists.");
 const limitSchema = z.number().int().min(1).max(100).default(20);
@@ -29,11 +24,8 @@ export function createServer(): McpServer {
   const dataDir = path.resolve(process.env.SOURCE_RAG_DATA ?? ".source-rag");
   const catalog = new SourceCatalog(dataDir);
   const embedding = new CodeEmbedding(dataDir);
-  const indexBuilder = new IndexBuilder(catalog, undefined, embedding);
+  const indexer = new SourceIndexer(catalog, embedding);
   const search = new SearchEngine(catalog, embedding);
-  const decompiler = new Decompiler(dataDir);
-  const downloader = new VersionDownloader(dataDir);
-  const modJarIndexer = new ModJarIndexer(indexBuilder, dataDir);
   const server = new McpServer({
     name: "source-rag-mcp",
     version: "0.3.0"
@@ -65,7 +57,7 @@ export function createServer(): McpServer {
     },
     outputSchema: resultSchema
   }, async ({ version, sourceDir, sourceType, minecraftVersion, modId, modVersion, mappingNamespace }) => {
-    const meta = await indexBuilder.indexSources(version, sourceDir, {
+    const meta = await indexer.indexSources(version, sourceDir, {
       sourceType, minecraftVersion, modId, modVersion, mappingNamespace
     });
     return structured(meta);
@@ -81,12 +73,8 @@ export function createServer(): McpServer {
     },
     outputSchema: resultSchema
   }, async ({ input, outputDir, version, indexAfter }) => {
-    const result = await decompiler.decompile(input, outputDir);
-    if (!indexAfter) return structured(result);
-    if (!version) throw new Error("version is required when indexAfter is true.");
-
-    const meta = await indexBuilder.indexSources(version, outputDir, { sourceType: "custom" });
-    return structured({ decompile: result, index: meta });
+    if (indexAfter && !version) throw new Error("version is required when indexAfter is true.");
+    return structured(await indexer.decompileClasses(input, outputDir, indexAfter ? version : undefined));
   });
 
   server.registerTool("add_minecraft_version", {
@@ -98,20 +86,7 @@ export function createServer(): McpServer {
     },
     outputSchema: resultSchema
   }, async ({ version, side, indexAs }) => {
-    const download = await downloader.downloadVersion(version, side);
-    const label = indexAs ?? download.resolvedVersion;
-    const preparedSourceDir = path.join(dataDir, "work", randomUUID());
-    try {
-      const decompile = await decompiler.decompile(download.jarPath, preparedSourceDir);
-      const meta = await indexBuilder.indexSources(label, preparedSourceDir, {
-        sourceType: "minecraft",
-        minecraftVersion: download.resolvedVersion,
-        side
-      });
-      return structured({ download, decompile, index: meta });
-    } finally {
-      await rm(preparedSourceDir, { recursive: true, force: true });
-    }
+    return structured(await indexer.addMinecraftVersion(version, side, indexAs));
   });
 
   server.registerTool("add_mod_jar", {
@@ -124,7 +99,7 @@ export function createServer(): McpServer {
     },
     outputSchema: resultSchema
   }, async ({ jarPath, modId, version, indexAs }) => {
-    const result = await modJarIndexer.addModJar({
+    const result = await indexer.addModJar({
       jarPath,
       modId,
       version,

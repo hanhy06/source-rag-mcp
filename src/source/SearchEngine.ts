@@ -24,7 +24,10 @@ export class SearchEngine {
   }
 
   public async searchSymbol(version: string | undefined, query: string, limit: number, filter: SearchFilter = {}): Promise<SourceSymbol[]> {
-    const indexes = this.resolveIndexes(version, filter.sourceTypes);
+    return this.symbolSearch(this.resolveIndexes(version, filter.sourceTypes), query, limit, filter);
+  }
+
+  private symbolSearch(indexes: CatalogIndex[], query: string, limit: number, filter: SearchFilter): SourceSymbol[] {
     const hits: SourceSymbol[] = [];
     for (const index of indexes) {
       hits.push(...this.withDatabase(index, database => database.searchSymbols(query, limit, {
@@ -37,7 +40,11 @@ export class SearchEngine {
   }
 
   public async searchText(version: string | undefined, query: string, limit: number, filter: SearchFilter = {}): Promise<SearchHit[]> {
-    const candidates = this.lexicalCandidates(version, query, Math.max(limit * 4, 40), filter);
+    return await this.textSearch(this.resolveIndexes(version, filter.sourceTypes), query, limit, filter);
+  }
+
+  private async textSearch(indexes: CatalogIndex[], query: string, limit: number, filter: SearchFilter): Promise<SearchHit[]> {
+    const candidates = this.lexicalCandidates(indexes, query, Math.max(limit * 4, 40), filter);
     const queryTerms = [...new Set(tokenizeForSearch(query))];
     const ranked = await Promise.all(candidates.map(async candidate => {
       const sourceText = await this.readSnapshotText(candidate.index, candidate.chunk.path);
@@ -57,10 +64,14 @@ export class SearchEngine {
   }
 
   public async ragSearch(version: string | undefined, query: string, limit: number, filter: SearchFilter = {}): Promise<SearchHit[]> {
+    return await this.hybridSearch(this.resolveIndexes(version, filter.sourceTypes), query, limit, filter);
+  }
+
+  private async hybridSearch(indexes: CatalogIndex[], query: string, limit: number, filter: SearchFilter): Promise<SearchHit[]> {
     const candidateLimit = Math.min(100, Math.max(limit * 3, 20));
     const [lexical, semantic] = await Promise.all([
-      this.searchText(version, query, candidateLimit, filter),
-      this.semanticSearch(version, query, candidateLimit, filter)
+      this.textSearch(indexes, query, candidateLimit, filter),
+      this.semanticSearch(indexes, query, candidateLimit, filter)
     ]);
     return this.reciprocalRankFusion([lexical, semantic], [1, 1.1], limit);
   }
@@ -72,18 +83,19 @@ export class SearchEngine {
     mode: SearchMode = "auto",
     filter: SearchFilter = {}
   ): Promise<SearchHit[]> {
-    if (mode === "symbol") return this.symbolHits(await this.searchSymbol(version, query, limit, filter));
-    if (mode === "text") return await this.searchText(version, query, limit, filter);
-    if (mode === "hybrid") return await this.ragSearch(version, query, limit, filter);
+    const indexes = this.resolveIndexes(version, filter.sourceTypes);
+    if (mode === "symbol") return this.symbolHits(this.symbolSearch(indexes, query, limit, filter));
+    if (mode === "text") return await this.textSearch(indexes, query, limit, filter);
+    if (mode === "hybrid") return await this.hybridSearch(indexes, query, limit, filter);
 
     const candidateLimit = Math.min(100, Math.max(limit * 3, 20));
     const [symbols, lexical, semantic] = await Promise.all([
-      this.searchSymbol(version, query, candidateLimit, filter).then(hits => this.symbolHits(hits)),
-      this.searchText(version, query, candidateLimit, filter),
-      this.semanticSearch(version, query, candidateLimit, filter)
+      this.symbolHits(this.symbolSearch(indexes, query, candidateLimit, filter)),
+      this.textSearch(indexes, query, candidateLimit, filter),
+      this.semanticSearch(indexes, query, candidateLimit, filter)
     ]);
     const fused = this.reciprocalRankFusion([symbols, lexical, semantic], [1.2, 1, 1.1], candidateLimit);
-    return await this.rerankSearchHits(query, fused, limit);
+    return await this.rerankSearchHits(indexes, query, fused, limit);
   }
 
   public async close(): Promise<void> {
@@ -208,18 +220,18 @@ export class SearchEngine {
     return hits;
   }
 
-  private lexicalCandidates(version: string | undefined, query: string, limit: number, filter: SearchFilter): Array<{ index: CatalogIndex; chunk: StoredChunk }> {
+  private lexicalCandidates(indexes: CatalogIndex[], query: string, limit: number, filter: SearchFilter): Array<{ index: CatalogIndex; chunk: StoredChunk }> {
     const ftsQuery = this.ftsQuery(query);
     const candidates: Array<{ index: CatalogIndex; chunk: StoredChunk }> = [];
-    for (const index of this.resolveIndexes(version, filter.sourceTypes)) {
+    for (const index of indexes) {
       candidates.push(...this.withDatabase(index, database => database.searchChunks(ftsQuery, limit, filter)).map(chunk => ({ index, chunk })));
     }
     return candidates.sort((left, right) => left.chunk.rank - right.chunk.rank).slice(0, limit);
   }
 
-  private async semanticSearch(version: string | undefined, query: string, limit: number, filter: SearchFilter): Promise<SearchHit[]> {
+  private async semanticSearch(sourceIndexes: CatalogIndex[], query: string, limit: number, filter: SearchFilter): Promise<SearchHit[]> {
     if (!this.embedding.enabled) return [];
-    const indexes = this.resolveIndexes(version, filter.sourceTypes).filter(index => index.embeddingModel !== undefined);
+    const indexes = sourceIndexes.filter(index => index.embeddingModel !== undefined);
     if (indexes.length === 0) return [];
     const incompatible = indexes.find(index => index.embeddingModel !== this.embedding.modelName);
     if (incompatible) throw new Error(`Index ${incompatible.label} uses embedding model ${incompatible.embeddingModel}; rebuild it with ${this.embedding.modelName}.`);
@@ -361,7 +373,8 @@ export class SearchEngine {
       .map(entry => ({ ...entry.hit, score: Number((entry.score * 1000).toFixed(4)) }));
   }
 
-  private async rerankSearchHits(query: string, hits: SearchHit[], limit: number): Promise<SearchHit[]> {
+  private async rerankSearchHits(indexes: CatalogIndex[], query: string, hits: SearchHit[], limit: number): Promise<SearchHit[]> {
+    const indexesByLabel = new Map(indexes.map(index => [index.label, index]));
     const queryTerms = [...new Set(tokenizeForSearch(query))];
     const bodyQueryTerms = new Set(queryTerms);
     if (queryTerms.some(term => term === "register" || term === "attach" || term === "install")) bodyQueryTerms.add("add");
@@ -381,7 +394,7 @@ export class SearchEngine {
       const exactIdentity = queryTerms.some(term => term === simpleOwner || term === hit.name?.toLowerCase());
       const structuralBonus = hit.kind === "class" || hit.kind === "file" ? 0.5 : 0;
 
-      const index = this.requireIndex(hit.version);
+      const index = indexesByLabel.get(hit.version)!;
       const cacheKey = `${hit.version}:${hit.path}`;
       let sourcePromise = sourceCache.get(cacheKey);
       if (!sourcePromise) {
